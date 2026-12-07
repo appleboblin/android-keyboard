@@ -26,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -258,6 +259,15 @@ class ChineseIME(val helper: IMEHelper) : IMEInterface, SuggestionStripViewAcces
         }
     private val rawInput = InputKeeper()
     private val rimeLoading = mutableStateOf(false)
+    // Keys pressed while Rime is deploying/selecting the schema. They are replayed
+    // in order after rimeLoading turns false, so they cannot be lost or passed
+    // through to the editor as raw ASCII.
+    private val pendingRimeInput = ArrayDeque<Int>()
+    private var drainingRimeInput = false
+    // Rime's native session is process-wide, but each IME service instance must
+    // still select the schema once. This flag avoids re-selecting on every layout
+    // update within the same service.
+    private var schemaSelectedThisInstance = false
 
     override fun getLoadingState(): MutableState<Boolean>? = rimeLoading
 
@@ -274,6 +284,11 @@ class ChineseIME(val helper: IMEHelper) : IMEInterface, SuggestionStripViewAcces
     private var editingState = EditingState.NotEditing
 
     companion object {
+        // Configuration that the current process has successfully applied. It
+        // survives IME service recreation, so switching away and back does not
+        // force another deploy when the customization file is unchanged.
+        private var lastAppliedConfiguration: Configuration? = null
+
         @JvmStatic
         private val StrokeTransformation = mapOf(
             'h' to '⼀',
@@ -527,7 +542,9 @@ class ChineseIME(val helper: IMEHelper) : IMEInterface, SuggestionStripViewAcces
                     IMEMessage.ReloadResources -> coroScope.launch {
                         rime.shutdown()
                         rime.startup(false)
-                        prevConfiguration = null
+                        lastAppliedConfiguration = null
+                        schemaSelectedThisInstance = false
+                        pendingRimeInput.clear()
                     }
                     else -> {}
                 }
@@ -538,14 +555,16 @@ class ChineseIME(val helper: IMEHelper) : IMEInterface, SuggestionStripViewAcces
     }
     override fun onDestroy() {
         helper.lifecycleScope.cancel()
+        pendingRimeInput.clear()
         coroScope.cancel()
         rime.shutdown()
     }
 
     override fun onStartInput() {
         if(resetSharedFromResources(helper.context, helper.lifecycleScope)) {
-            prevConfiguration = null
-            coroScope.launch { rime.deploy() }
+            lastAppliedConfiguration = null
+            schemaSelectedThisInstance = false
+            pendingRimeInput.clear()
         }
         updateConfig()
     }
@@ -590,9 +609,7 @@ class ChineseIME(val helper: IMEHelper) : IMEInterface, SuggestionStripViewAcces
         val fuzzyMode: Set<ChineseIMESettings.FuzzyPinyinModes>,
         val bopomofoVariant: String?
     )
-    private var prevConfiguration: Configuration? = null
-
-    private fun writeCustomizationFile(cfg: Configuration) {
+    private fun writeCustomizationFile(cfg: Configuration): Boolean {
         val schema = cfg.schema
         val file = File(getUser(helper.context), "${schema}.custom.yaml")
         val content = buildString {
@@ -623,7 +640,40 @@ class ChineseIME(val helper: IMEHelper) : IMEInterface, SuggestionStripViewAcces
         }
 
         if(file.parentFile?.isDirectory == true) {
-            file.writeText(content)
+            val changed = !file.exists() || file.readText() != content
+            if(changed) file.writeText(content)
+            return changed
+        }
+        return false
+    }
+
+    private suspend fun selectSchemaWithRetry(schema: String, attempts: Int = 11): Boolean {
+        repeat(attempts) { attempt ->
+            if (rime.selectSchema(schema)) return true
+            if (attempt < attempts - 1) delay(300L)
+        }
+        return false
+    }
+
+    private fun submitRimeInput(x11Code: Int) {
+        pendingRimeInput.addLast(x11Code)
+        flushPendingRimeInput()
+    }
+
+    private fun flushPendingRimeInput() {
+        if (drainingRimeInput || rimeLoading.value) return
+        drainingRimeInput = true
+        coroScope.launch {
+            try {
+                while (pendingRimeInput.isNotEmpty() && !rimeLoading.value) {
+                    rime.processX11Code(pendingRimeInput.removeFirst())
+                }
+            } finally {
+                drainingRimeInput = false
+                if (pendingRimeInput.isNotEmpty() && !rimeLoading.value) {
+                    flushPendingRimeInput()
+                }
+            }
         }
     }
 
@@ -693,22 +743,31 @@ class ChineseIME(val helper: IMEHelper) : IMEInterface, SuggestionStripViewAcces
                         null
                     }
                 )
-                if (config != prevConfiguration) {
-                    rimeLoading.value = true
-                    writeCustomizationFile(config)
-                    rime.deploy()
+                val customizationChanged = writeCustomizationFile(config)
+                val configChanged = config != lastAppliedConfiguration
+                val mustDeploy = customizationChanged || configChanged || lastAppliedConfiguration == null
+                val needsSchema = mustDeploy || !schemaSelectedThisInstance
 
-                    var result = false
-                    for(i in 0..10) {
-                        if(rime.selectSchema(config.schema)) {
-                            result = true
-                            break
-                        }
-                        Thread.sleep(300L)
+                if (needsSchema) {
+                    rimeLoading.value = true
+                    if (mustDeploy) {
+                        rime.deploy()
+                    }
+
+                    // A new service instance still has to select the schema, but it
+                    // usually does not need a deploy. Try briefly first, then fall
+                    // back to a deploy if Rime's state was reset.
+                    var result = selectSchemaWithRetry(
+                        config.schema,
+                        if (mustDeploy) 11 else 2
+                    )
+                    if (!result && !mustDeploy) {
+                        rime.deploy()
+                        result = selectSchemaWithRetry(config.schema)
                     }
 
                     if(!result) {
-                        Log.e(TAG, "Failed to select schema '${config.schema}' 3s after deployment. " +
+                        Log.e(TAG, "Failed to select schema '${config.schema}' after retries. " +
                                 "Is the Chinese dictionary package installed and up to date?")
                     }
 
@@ -720,11 +779,14 @@ class ChineseIME(val helper: IMEHelper) : IMEInterface, SuggestionStripViewAcces
                         rime.setOption("simplification", simplified)
                         rime.setOption("traditional", !simplified)
                     }
-                    prevConfiguration = config
+
+                    schemaSelectedThisInstance = result
+                    if (result) lastAppliedConfiguration = config
                 }
             } finally {
                 configSemaphore.release()
                 rimeLoading.value = false
+                flushPendingRimeInput()
             }
         }
     }
@@ -739,6 +801,7 @@ class ChineseIME(val helper: IMEHelper) : IMEInterface, SuggestionStripViewAcces
         coroScope.launch {
             waitingToSelect = null
             rawInput.clear()
+            pendingRimeInput.clear()
             rime.clearComposition()
         }
     }
@@ -749,6 +812,7 @@ class ChineseIME(val helper: IMEHelper) : IMEInterface, SuggestionStripViewAcces
     private fun interruptInput(text: CharSequence? = null) {
         coroScope.launch {
             rawInput.clear()
+            pendingRimeInput.clear()
             rime.clearComposition()
         }
         connect?.finishComposingText()
@@ -824,7 +888,7 @@ class ChineseIME(val helper: IMEHelper) : IMEInterface, SuggestionStripViewAcces
                         rawInput.append(event.mCodePoint)
                     }
 
-                    coroScope.launch { rime.processX11Code(x11Code) }
+                    submitRimeInput(x11Code)
                 } else {
                     handlePassByMessage(x11Code, 0)
                 }
@@ -989,7 +1053,9 @@ class ChineseIME(val helper: IMEHelper) : IMEInterface, SuggestionStripViewAcces
                 it.mkdirs()
             }
             rime.startup(false)
-            prevConfiguration = null
+            lastAppliedConfiguration = null
+            schemaSelectedThisInstance = false
+            pendingRimeInput.clear()
         }
     }
 
@@ -1007,5 +1073,5 @@ class ChineseIME(val helper: IMEHelper) : IMEInterface, SuggestionStripViewAcces
 // Non-behavior methods }}
 
     val debugInfo: String
-        get() = "configuration=${prevConfiguration}\nlayoutHint=${layoutHint}\nlocale=${Settings.getInstance().current.mLocale}\nisSimplified=${isSimplifiedChinese(Settings.getInstance().current.mLocale)}\nrawInput=${rawInput.text}"
+        get() = "configuration=${lastAppliedConfiguration}\nlayoutHint=${layoutHint}\nlocale=${Settings.getInstance().current.mLocale}\nisSimplified=${isSimplifiedChinese(Settings.getInstance().current.mLocale)}\nrawInput=${rawInput.text}"
 }
