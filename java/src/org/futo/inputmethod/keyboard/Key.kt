@@ -220,6 +220,9 @@ data class Key(
 
     /** Override the letter used for swipe */
     val swipeCodeOverride: Int? = null,
+
+    /** Multiplier for the main label size, used to tune script glyphs per layout */
+    val labelSizeMultiplier: Float = 1.0f
 ) {
     /** Validation */
     init {
@@ -346,13 +349,15 @@ data class Key(
     }
 
     fun selectTextSize(params: KeyDrawParams): Int {
-        return when (labelFlags and KeyConsts.LABEL_FLAGS_FOLLOW_KEY_TEXT_RATIO_MASK) {
+        val baseSize = when (labelFlags and KeyConsts.LABEL_FLAGS_FOLLOW_KEY_TEXT_RATIO_MASK) {
             KeyConsts.LABEL_FLAGS_FOLLOW_KEY_LETTER_RATIO -> params.mLetterSize
             KeyConsts.LABEL_FLAGS_FOLLOW_KEY_LARGE_LETTER_RATIO -> params.mLargeLetterSize
             KeyConsts.LABEL_FLAGS_FOLLOW_KEY_LABEL_RATIO -> params.mLabelSize
             KeyConsts.LABEL_FLAGS_FOLLOW_KEY_HINT_LABEL_RATIO -> params.mHintLabelSize
             else -> if (StringUtils.codePointCount(label) == 1 || visualStyle == KeyVisualStyle.Normal) params.mLetterSize else params.mLabelSize
         }
+
+        return (baseSize * labelSizeMultiplier).toInt().coerceAtLeast(1)
     }
 
     fun selectTextColor(provider: DynamicThemeProvider, params: KeyDrawParams): Int {

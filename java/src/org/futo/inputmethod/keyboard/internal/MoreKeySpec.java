@@ -75,7 +75,13 @@ public final class MoreKeySpec {
             mOutputText = mLabel;
         } else {
             mCode = code;
-            final String outputText = KeySpecParser.getOutputText(moreKeySpec);
+            String outputText = KeySpecParser.getOutputText(moreKeySpec);
+            if (code == Constants.CODE_OUTPUT_TEXT && outputText == null) {
+                // A one-character literal morekey such as "q|!code/key_output_text".
+                // Use the label as the text so it is committed directly instead of being
+                // interpreted as an input code by the active IME.
+                outputText = mLabel;
+            }
             mOutputText = needsToUpperCase
                     ? StringUtils.toTitleCaseOfKeyLabel(outputText, locale) : outputText;
         }

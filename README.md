@@ -46,6 +46,14 @@ You can then open the project in Android Studio and build it that way, or use gr
 ./gradlew assembleStableRelease
 ```
 
+On NixOS, the included flake provides JDK 17, the Android SDK (API 35),
+build-tools, NDK, CMake, and Python:
+```
+nix develop
+./gradlew assembleUnstableDebug
+```
+It writes `local.properties` with the SDK path if one does not already exist.
+
 ## APK signing
 
 For official FUTO Keyboard versions, you can verify the APK's signing key fingerprint for integrity.

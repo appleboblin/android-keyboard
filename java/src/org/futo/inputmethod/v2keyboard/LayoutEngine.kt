@@ -682,6 +682,7 @@ data class LayoutEngine(
             outputText = data.outputText,
             hintLabel = hint,
             isFastLongPress = data.fastLongPress,
+            labelSizeMultiplier = data.labelSizeMultiplier,
 
             // Add leftGap and rightGap to the hitbox
             // This makes the following area tappable,

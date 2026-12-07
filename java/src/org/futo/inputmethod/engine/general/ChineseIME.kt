@@ -33,6 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import org.futo.inputmethod.engine.ExpandableSuggestionBarConfiguration
 import org.futo.inputmethod.engine.GlobalIMEMessage
+import org.futo.inputmethod.engine.NonExpandableSuggestionBar
 import org.futo.inputmethod.engine.IMEHelper
 import org.futo.inputmethod.engine.IMEInterface
 import org.futo.inputmethod.engine.IMEMessage
@@ -61,6 +62,7 @@ import org.futo.inputmethod.latin.uix.settings.SettingToggleRaw
 import org.futo.inputmethod.latin.uix.settings.UserSetting
 import org.futo.inputmethod.latin.uix.settings.UserSettingsMenu
 import org.futo.inputmethod.latin.uix.settings.useDataStore
+import org.futo.inputmethod.keyboard.internal.KeyboardLayoutKind
 import org.futo.inputmethod.latin.utils.ZipFileHelper
 import org.futo.inputmethod.latin.utils.toEnumOrNull
 import org.futo.inputmethod.v2keyboard.KeyboardLayoutSetV2
@@ -239,9 +241,21 @@ class ChineseIME(val helper: IMEHelper) : IMEInterface, SuggestionStripViewAcces
     private val rime: Rime
     private val connect get() = helper.getCurrentInputConnection()
     private val coroScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
-    private val expandableUiCfg = ExpandableSuggestionBarConfiguration(true, false)
+    // Bopomofo uses the regular action-bar row, like Gboard. Other Chinese layouts keep
+    // the existing expandable candidate row.
+    private val expandableUiCfg
+        get() = if (layoutHint == "bopomofo") NonExpandableSuggestionBar
+                else ExpandableSuggestionBarConfiguration(true, false)
     private val maxBufferLength = 0x100000
     private var layoutHint: String? = null
+    private val isBopomofoLayout get() = layoutHint == "bopomofo"
+    private val isBopomofoAuxLayout
+        get() = isBopomofoLayout && helper.keyboardSwitcher.keyboard?.mId?.mElement?.kind.let {
+            it == KeyboardLayoutKind.Symbols ||
+                    it == KeyboardLayoutKind.Number ||
+                    it == KeyboardLayoutKind.NumberBasic ||
+                    it == KeyboardLayoutKind.Phone
+        }
     private val rawInput = InputKeeper()
     private val rimeLoading = mutableStateOf(false)
 
@@ -397,13 +411,12 @@ class ChineseIME(val helper: IMEHelper) : IMEInterface, SuggestionStripViewAcces
         editingState = EditingState.Editing
     }
 
-    // This assumes that the only valid characters for input simulation are ASCII letters
-    // In particular, some characters like space will break the input by ending composition
-    // (Maybe there are other valid symbols potentially?)
+    // Rime's speller accepts printable ASCII keys. Pinyin and stroke only use letters,
+    // but Bopomofo also uses digits and punctuation for initials, finals, and tones.
     private fun safeguardInputStringForSimulation(input: String): String {
-        var string = input
-        string = string.filter { it in 'a'..'z' || it in 'A'..'Z' }
-        return string
+        return input.filter {
+            it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in " ,./;-'"
+        }
     }
 
     private var updateEditJob: Job? = null
@@ -558,12 +571,24 @@ class ChineseIME(val helper: IMEHelper) : IMEInterface, SuggestionStripViewAcces
 
 
 
+    private val bopomofoOptions = listOf("zh_hans", "zh_hant", "zh_hant_tw", "zh_hant_hk")
+
+    private fun bopomofoVariant(locale: Locale, simplified: Boolean): String =
+        if (simplified) {
+            "zh_hans"
+        } else when (locale.country.uppercase()) {
+            "TW" -> "zh_hant_tw"
+            "HK", "MO" -> "zh_hant_hk"
+            else -> "zh_hant"
+        }
+
     private data class Configuration(
         val schema: String,
         val learning: Boolean,
         val simplification: Boolean,
         val autocorrect: Boolean,
-        val fuzzyMode: Set<ChineseIMESettings.FuzzyPinyinModes>
+        val fuzzyMode: Set<ChineseIMESettings.FuzzyPinyinModes>,
+        val bopomofoVariant: String?
     )
     private var prevConfiguration: Configuration? = null
 
@@ -576,11 +601,15 @@ class ChineseIME(val helper: IMEHelper) : IMEInterface, SuggestionStripViewAcces
             appendLine("    translator/enable_correction: ${cfg.autocorrect}")
             appendLine("    translator/enable_user_dict: ${cfg.learning}")
 
-            appendLine("    switches/+:")
-            appendLine("        - name: futo_zh_simp")
-            appendLine("          reset: ${if(cfg.simplification) 1 else 0}")
-            appendLine("          states: [ 漢字, 汉字 ]")
-            appendLine("    simplifier/option_name: futo_zh_simp")
+            // Bopomofo uses its own zh_hans/zh_hant*/ switch group, so the shared
+            // futo_zh_simp switch and simplifier patch do not apply to it.
+            if(!schema.startsWith("bopomofo")) {
+                appendLine("    switches/+:")
+                appendLine("        - name: futo_zh_simp")
+                appendLine("          reset: ${if(cfg.simplification) 1 else 0}")
+                appendLine("          states: [ 漢字, 汉字 ]")
+                appendLine("    simplifier/option_name: futo_zh_simp")
+            }
 
             // Fuzzy pinyin only added to pinyin layouts
             if(schema.startsWith("luna_pinyin")) {
@@ -625,6 +654,10 @@ class ChineseIME(val helper: IMEHelper) : IMEInterface, SuggestionStripViewAcces
                         }
                     }
 
+                    "bopomofo" -> {
+                        "bopomofo_tw"
+                    }
+
                     "stroke" -> {
                         "stroke"
                     }
@@ -648,7 +681,18 @@ class ChineseIME(val helper: IMEHelper) : IMEInterface, SuggestionStripViewAcces
 
                 val learning = settings.isPersonalizationEnabled
 
-                val config = Configuration(schema, learning, simplified, autocorrect, fuzzy)
+                val config = Configuration(
+                    schema,
+                    learning,
+                    simplified,
+                    autocorrect,
+                    fuzzy,
+                    if (schema.startsWith("bopomofo")) {
+                        bopomofoVariant(locale, simplified)
+                    } else {
+                        null
+                    }
+                )
                 if (config != prevConfiguration) {
                     rimeLoading.value = true
                     writeCustomizationFile(config)
@@ -664,11 +708,18 @@ class ChineseIME(val helper: IMEHelper) : IMEInterface, SuggestionStripViewAcces
                     }
 
                     if(!result) {
-                        Log.e(TAG, "Failed to select schema 3s after deployment!")
+                        Log.e(TAG, "Failed to select schema '${config.schema}' 3s after deployment. " +
+                                "Is the Chinese dictionary package installed and up to date?")
                     }
 
-                    rime.setOption("simplification", simplified)
-                    rime.setOption("traditional", !simplified)
+                    if (config.bopomofoVariant != null) {
+                        bopomofoOptions.forEach {
+                            rime.setOption(it, it == config.bopomofoVariant)
+                        }
+                    } else {
+                        rime.setOption("simplification", simplified)
+                        rime.setOption("traditional", !simplified)
+                    }
                     prevConfiguration = config
                 }
             } finally {
@@ -744,6 +795,12 @@ class ChineseIME(val helper: IMEHelper) : IMEInterface, SuggestionStripViewAcces
             Event.EVENT_TYPE_INPUT_KEYPRESS_RESUMED -> {
                 if (triggerIfIsAction(event.mKeyCode))
                     return
+                // Symbols and number pages in the Bopomofo layout should type their
+                // literal characters instead of being interpreted by Rime.
+                if (isBopomofoAuxLayout && event.mKeyCode == Event.NOT_A_KEY_CODE) {
+                    connect?.commitText(String(Character.toChars(event.mCodePoint)), 1)
+                    return
+                }
                 val x11Code = when (event.mKeyCode) {
                     Constants.CODE_DELETE -> '\b'.code
                     Event.NOT_A_KEY_CODE -> event.mCodePoint
@@ -761,7 +818,7 @@ class ChineseIME(val helper: IMEHelper) : IMEInterface, SuggestionStripViewAcces
                     // because the cursor position is unknown and we assume it's always at the end
                     if(x11Code == XK_BackSpace) {
                         rawInput.backspace()
-                    } else if(x11Code == XK_Return || x11Code == ' '.code) {
+                    } else if(x11Code == XK_Return || (x11Code == ' '.code && !isBopomofoLayout)) {
                         rawInput.clear()
                     } else if(event.mKeyCode == Event.NOT_A_KEY_CODE) {
                         rawInput.append(event.mCodePoint)

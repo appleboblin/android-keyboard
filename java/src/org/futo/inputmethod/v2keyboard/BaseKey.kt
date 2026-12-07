@@ -221,7 +221,13 @@ data class KeyAttributes(
      * Number of rows this key spans vertically. Defaults to 1.
      * When set to a value > 1, the key will visually and functionally span multiple rows.
      */
-    val rowSpan: Int? = null
+    val rowSpan: Int? = null,
+
+    /**
+     * Multiplier for the main key label size. A value of 1.0 uses the theme's default size.
+     * Useful for scripts whose glyphs look larger or smaller than Latin letters.
+     */
+    val labelSizeMultiplier: Float? = null
 ) {
     fun getEffectiveAttributes(row: Row, keyboard: Keyboard, extraAttrs: List<KeyAttributes> = emptyList()): KeyAttributes {
         val attrs = if(row.isBottomRow) {
@@ -250,7 +256,8 @@ data class KeyAttributes(
             repeatableEnabled   = resolve(attrs) { it.repeatableEnabled  },
             shiftable           = resolve(attrs) { it.shiftable          },
             fastMoreKeys        = resolve(attrs) { it.fastMoreKeys       },
-            rowSpan             = resolve(attrs) { it.rowSpan            }
+            rowSpan             = resolve(attrs) { it.rowSpan            },
+            labelSizeMultiplier = resolve(attrs) { it.labelSizeMultiplier }
         )
     }
 
@@ -268,7 +275,8 @@ data class KeyAttributes(
             repeatableEnabled   = resolve(attrs) { it.repeatableEnabled  },
             shiftable           = resolve(attrs) { it.shiftable          },
             fastMoreKeys        = resolve(attrs) { it.fastMoreKeys       },
-            rowSpan             = resolve(attrs) { it.rowSpan            }
+            rowSpan             = resolve(attrs) { it.rowSpan            },
+            labelSizeMultiplier = resolve(attrs) { it.labelSizeMultiplier }
         )
     }
 }
@@ -289,7 +297,8 @@ val DefaultKeyAttributes = KeyAttributes(
     repeatableEnabled   = false,
     shiftable           = true,
     fastMoreKeys        = false,
-    rowSpan             = 1
+    rowSpan             = 1,
+    labelSizeMultiplier = 1.0f
 )
 
 
@@ -453,7 +462,8 @@ data class BaseKey(
             labelFlags = attributes.labelFlags?.getValue() ?: 0,
             fastLongPress = attributes.fastMoreKeys == true,
             rowSpan = attributes.rowSpan ?: 1,
-            swipeLetter = swipeLetter
+            swipeLetter = swipeLetter,
+            labelSizeMultiplier = attributes.labelSizeMultiplier ?: 1.0f
         )
     }
 

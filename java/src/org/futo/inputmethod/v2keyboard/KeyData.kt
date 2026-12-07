@@ -96,5 +96,6 @@ data class ComputedKeyData(
     val flick: ComputedFlickData? = null,
     val fastLongPress: Boolean = false,
     val rowSpan: Int = 1,
-    val swipeLetter: String? = null
+    val swipeLetter: String? = null,
+    val labelSizeMultiplier: Float = 1.0f
 )
