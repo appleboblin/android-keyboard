@@ -7,9 +7,6 @@ that adds a Bopomofo (Zhuyin, 注音) keyboard:
 - typing through FUTO's built-in Rime engine, with a Traditional Chinese (Taiwan) Zhuyin dictionary
 - long-press keys for symbols, and a space key that types the first tone
 
-It is not made, endorsed or supported by FUTO. Please don't report problems with it
-to FUTO; open an issue on this fork instead.
-
 There are no ready-made downloads. You build the app and its dictionary yourself.
 The steps below are tested on x86_64 Linux only.
 
