@@ -1,68 +1,124 @@
-# FUTO Keyboard
+# FUTO Keyboard with Bopomofo (注音)
 
-The goal is to make a good modern keyboard that stays offline and doesn't spy on you. This keyboard is a fork of [LatinIME, The Android Open-Source Keyboard](https://android.googlesource.com/platform/packages/inputmethods/LatinIME), with significant changes made to it.
+This is an unofficial, personal fork of [FUTO Keyboard](https://github.com/futo-org/android-keyboard)
+that adds a Bopomofo (Zhuyin, 注音) keyboard:
 
-Check out the [FUTO Keyboard website](https://keyboard.futo.tech/) for downloads and more information.
+- a 大千 (Da Qian) layout arranged like Gboard's Zhuyin keyboard, with two symbol pages
+- typing through FUTO's built-in Rime engine, with a Traditional Chinese (Taiwan) Zhuyin dictionary
+- long-press keys for symbols, and a space key that types the first tone
 
-The code is licensed under the [FUTO Source First License 1.1](LICENSE.md).
+It is not made, endorsed or supported by FUTO. Please don't report problems with it
+to FUTO; open an issue on this fork instead.
 
-## Nightly builds
+There are no ready-made downloads. You build the app and its dictionary yourself.
+The steps below are tested on x86_64 Linux only.
 
-Usually, a build close to the current master is available at [https://dl.keyboard.futo.org/nightly.apk](https://dl.keyboard.futo.org/nightly.apk). Read more about it here: https://docs.keyboard.futo.tech/improvements/nightly
+## What you need
 
-The "Check for updates manually" button in the nightly build will check against the latest nightly, allowing you to get updated this way. It's recommended to check it once immediately after first installation in case an older version got downloaded due to CDN cache.
+- x86_64 Linux with [Nix](https://nixos.org/download/) and flakes turned on
+  (`experimental-features = nix-command flakes` in `~/.config/nix/nix.conf`).
+  The dev shell brings everything else: JDK 17, the Android SDK and NDK, Python and zip.
+  You don't need Android Studio.
+- An Android phone, and a way to copy two files to it (USB, `adb`, or any file-sharing app).
 
-## Issue tracking and contributing
-
-Please check the GitHub repository to report issues: [https://github.com/futo-org/android-keyboard/](https://github.com/futo-org/android-keyboard/)
-
-The source code is hosted on our [internal GitLab](https://gitlab.futo.org/keyboard/latinime) and mirrored to [GitHub](https://github.com/futo-org/android-keyboard/). As registration is closed on our internal GitLab, we use GitHub instead for issues and pull requests.
-
-If you want to help translate the app, please do so via our Pontoon instance: https://i18n-keyboard.futo.org/
-
-Due to custom license, pull requests to this repository require signing a [CLA](https://cla.futo.org/) which you can do after opening a PR. Contributions to the [layouts repo](https://github.com/futo-org/futo-keyboard-layouts) don't require CLA as they're Apache-2.0
-
-Please do not submit AI-generated pull requests, as these tend to make the codebase more difficult to understand. Pull requests made with clear heavy use of AI may be closed without comment. Please also avoid using AI to write issues, and try to explain it in your own words instead.
-
-## Layouts
-
-If you want to contribute layouts, check out the [layouts repo](https://github.com/futo-org/futo-keyboard-layouts).
-
-## Building
-
-When cloning the repository, you must perform a recursive clone to fetch all dependencies:
-```
-git clone --recursive https://gitlab.futo.org/keyboard/latinime.git
-```
-
-If you forgot to specify recursive clone, use this to fetch submodules:
-```
-git submodule update --init --recursive
-```
-
-You can then open the project in Android Studio and build it that way, or use gradle commands:
-```
-./gradlew assembleUnstableDebug
-./gradlew assembleStableRelease
-```
-
-On NixOS, the included flake provides JDK 17, the Android SDK (API 35),
-build-tools, NDK, CMake, and Python:
-```
-nix develop
-./gradlew assembleUnstableDebug
-```
-It writes `local.properties` with the SDK path if one does not already exist.
-
-## APK signing
-
-For official FUTO Keyboard versions, you can verify the APK's signing key fingerprint for integrity.
+## 1. Get the code
 
 ```
-Signing key fingerprint for all versions except Google Play:
+git clone --branch bopomofo --recurse-submodules https://github.com/appleboblin/android-keyboard.git
+cd android-keyboard
+git branch master origin/master
+```
 
-MD5: 3A:BB:71:C6:BB:E4:92:27:B1:E3:5D:81:01:48:6A:B0
-SHA1: 5D:15:B3:6E:C9:6A:96:28:41:09:DD:62:93:0D:9C:39:9F:5F:06:43
-SHA-256: 74:3F:AD:58:64:AB:C4:26:50:0B:2D:C2:C4:7C:8A:D3:24:CB:CD:16:03:3F:80:16:99:48:41:35:63:74:F9:95
+The last line is needed: the build numbers the app by counting the commits on a local
+`master` branch, and stops with `versionCode is set to -1` without one.
+
+## 2. Build the app
 
 ```
+nix develop -c ./gradlew assembleUnstableRelease
+```
+
+The first run downloads the Android SDK, NDK and Gradle dependencies, so it takes a while.
+The app is at `build/outputs/apk/unstable/release/android-keyboard-unstable-release.apk`.
+Warnings about missing Git tags are normal.
+
+## 3. Build the dictionary
+
+```
+nix develop -c bash bopomofo/dictionary/build.sh
+```
+
+The dictionary is at `build/bopomofo/zidian-bopomofo-mcb-20261209.dict`.
+
+## 4. Install and set it up on the phone
+
+1. **Copy both files to the phone,** for example into Downloads: the `.apk` and the `.dict`.
+2. **Install the app.** Open the `.apk` in the phone's Files app and allow installing from it
+   when Android asks. With USB debugging on, `adb install <the .apk>` works too.
+3. **Turn the keyboard on.** Open the app, *FUTO Keyboard [Dev Build]*, and follow its setup:
+   - *Open Input Method Settings*, turn on **FUTO Keyboard [Dev Build]**, and tap OK on
+     Android's warning.
+   - Back in the app, *Switch Input Methods* and pick **FUTO Keyboard [Dev Build]**.
+4. **Add the Bopomofo layout.** In the app, open *Languages & Models* → *Add language*,
+   search for "Chinese", pick **Chinese (Traditional Han)**, then **Chinese Bopomofo (Zhuyin)**.
+5. **Import the dictionary.** Still in *Languages & Models*, scroll to the bottom, tap
+   *Import resource file*, pick `zidian-bopomofo-mcb-20261209.dict`, and choose
+   **中文 (繁體中文)**. The Chinese language's *Dictionary* line then shows
+   *zidian-bopomofo-mcb-test (Imported)*.
+6. **Start typing.** In any text field, long-press the space bar and pick
+   **中文 (繁體中文)**. The first time, give it about 15 seconds before typing while it
+   prepares the dictionary; keys typed during that time come out as plain letters. Type
+   ㄋㄧˇ and 你 should appear in the suggestions.
+
+Long-press the space bar again to switch back to English or another language.
+
+## Good to know
+
+- **It installs next to FUTO Keyboard, not over it.** This build is a separate app,
+  `org.futo.inputmethod.latin.unstable`, so you can keep the official FUTO Keyboard
+  installed for other languages.
+- **It's signed with a public test key**, because this repo has no private signing key.
+  Anyone could sign a different app with the same key, so only install builds you made
+  yourself, and don't pass your APK around.
+- **It doesn't update itself.** To update, pull this branch, build again and install the
+  new APK over the old one. Ignore the app's update notice and *Check for updates manually*:
+  they point to FUTO's own builds, not this fork.
+- **Swipe typing is off,** and voice input wasn't tested.
+
+## What changed from FUTO Keyboard
+
+This fork modifies FUTO Keyboard. The changes, all on the `bopomofo` branch:
+
+- `ChineseIME.kt`: the `bopomofo` layout hint selects the Taiwan Bopomofo Rime schema;
+  the space key's first tone and the symbol pages work with it; a smaller suggestion row
+  for Bopomofo only.
+- `MoreKeySpec.java`: long-press keys can type a single literal character.
+- `BaseKey.kt`, `KeyData.kt`, `Key.kt`, `LayoutEngine.kt`: an optional per-layout label size.
+- `java/assets/layouts`: points at
+  [appleboblin/futo-keyboard-layouts](https://github.com/appleboblin/futo-keyboard-layouts/tree/bopomofo),
+  which adds the Bopomofo layout and symbol pages.
+- `flake.nix`: a Nix dev shell for building.
+- `bopomofo/`: the dictionary's sources and build script. This README replaces FUTO's.
+
+## Where the dictionary comes from
+
+`bopomofo/dictionary/build.sh` starts from FUTO's stock Chinese dictionary and adds a
+Zhuyin word list. The sources are in `bopomofo/dictionary/source/`:
+
+| File | What it is | From | License |
+|---|---|---|---|
+| `zhuyin_cedict.tsv` | Zhuyin readings with ranked words; the build turns it into `zhuyin_mcb.dict.yaml` | [Dynamic Zhuyin Keyboard](https://github.com/RaibowSky/dynamic-zhuyin-keyboard), built from [CC-CEDICT](https://cc-cedict.org/) and ranked with [McBopomofo](https://github.com/openvanilla/McBopomofo) data | Apache-2.0, CC BY-SA 4.0, MIT; see `DYNAMIC_ZHUYIN_LICENSE.txt` and `ZH_CEDICT_LICENSE.txt` |
+| `bopomofo.schema.yaml`, `bopomofo_tw.schema.yaml` | Rime's Bopomofo schemas; the build points them at the word list above | [rime-bopomofo](https://github.com/rime/rime-bopomofo) | LGPL-3.0 |
+| `zidian.dict` | FUTO's stock Chinese dictionary package | FUTO, bundling [rime-prelude](https://github.com/rime/rime-prelude), [rime-essay](https://github.com/rime/rime-essay), [rime-luna-pinyin](https://github.com/rime/rime-luna-pinyin), a stroke dictionary and [OpenCC](https://github.com/BYVoid/OpenCC) | LGPL-3.0 (Rime), Apache-2.0 (OpenCC); see the `LICENSE` files inside it |
+
+Bopomofo typing uses the Zhuyin word list, the stroke dictionary (type `` ` `` to look a
+character up by its strokes) and OpenCC's Taiwan conversion. The stock package's Pinyin
+schemas stay in the dictionary but aren't used by this keyboard.
+
+## License
+
+FUTO Keyboard is licensed under the [FUTO Source First License 1.1](LICENSE.md), and so is
+this fork. In short, you may use, build and share it free of charge for non-commercial
+purposes, and must keep FUTO's notices; [LICENSE.md](LICENSE.md) has the actual terms.
+The original AOSP keyboard code it's built on is Apache-2.0; see [NOTICE](NOTICE).
+The layouts submodule is Apache-2.0, and the dictionary sources carry the licenses above.

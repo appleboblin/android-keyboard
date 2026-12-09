@@ -46,6 +46,7 @@
           pkgs.git
           pkgs.python3
           pkgs.unzip
+          pkgs.zip
           pkgs.which
         ];
 

@@ -1,0 +1,10 @@
+The Zhuyin dictionary in this test package is derived from:
+- Dynamic Zhuyin Keyboard (Apache-2.0)
+  https://github.com/RaibowSky/dynamic-zhuyin-keyboard
+- CC-CEDICT (CC BY-SA 4.0)
+- McBopomofo (MIT)
+  https://github.com/openvanilla/McBopomofo
+
+The dictionary was converted to Rime table format for testing.
+See ZH_CEDICT_LICENSE.txt for the upstream license notices and
+DYNAMIC_ZHUYIN_LICENSE.txt for the Dynamic Zhuyin Keyboard license.
